@@ -1,239 +1,254 @@
-import psycopg2
+from config import connection_pool
+from contextlib import contextmanager
+import logging,psycopg2
 
-connection = psycopg2.connect(
-    host="localhost",
-    database="student_management",
-    user="postgres",
-    password="admin",
-    port="5432"
-)
+logger = logging.getLogger(__name__)
 
-cursor = connection.cursor()
+@contextmanager
+def getConnection():
+    connection = connection_pool.getconn()
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection_pool.putconn(connection)
+
+def closePool():
+    if not connection_pool.closed:
+        connection_pool.closeall()
+        print("Database connection pool closed.")
+
+
 
 def fetchAllStudents():
+
     try:
-        cursor.execute("SELECT * FROM students")
-        return cursor.fetchall()
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
+        with getConnection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT id, name, email, phone, age, course, address, created_at
+                    FROM students
+                    ORDER BY id
+                """)
+                return cursor.fetchall()
+    except psycopg2.Error:
+        logger.exception("Failed to fetch student records")
+        raise
 
 def insertData(name, email, phone, age, course, address):
     try:
-        query = """
-        INSERT INTO students
-            (name, email, phone, age, course, address)
-        VALUES
-            (%s, %s, %s, %s, %s, %s)
-        RETURNING id
-        """
-        cursor.execute(query, (name, email, phone, age, course, address))
-        student_id = cursor.fetchone()[0]
-        print(f"\nStudent added successfully!")
-        print(f"Student ID: {student_id}")
-        connection.commit()
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)    
+        with getConnection() as connection:
+            with connection.cursor() as cursor:
+                query = """
+                INSERT INTO students
+                    (name, email, phone, age, course, address)
+                VALUES
+                    (%s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """
+                cursor.execute(query, (name, email, phone, age, course, address))
+                student_id = cursor.fetchone()[0]
+                return student_id
+    except psycopg2.Error:
+        logger.exception("Failed to insert student record")
+        raise
 
 def getStudentDataById(studentId):
     try:
-        cursor.execute(
-            "SELECT * FROM students WHERE id = %s",
-            (studentId,)
-        )
-        return cursor.fetchone()
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
+        with getConnection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT id, name, email, phone, age, course, address, created_at
+                    FROM students
+                    WHERE id = %s
+                """, (studentId,))
+                return cursor.fetchone()
+    except psycopg2.Error:
+        logger.exception("Failed to get student record")
+        raise
 
 def updateStudentData(studentId,name, email, phone, age, course, address):
     try:
-        cursor.execute("""
-            UPDATE students
-            SET
-                name = %s,
-                email = %s,
-                phone = %s,
-                age = %s,
-                course = %s,
-                address = %s
-            WHERE id = %s
-        """, (
-            name,
-            email,
-            phone,
-            age,
-            course,
-            address,
-            studentId
-        ))
-
-        connection.commit()
-
-        if cursor.rowcount > 0:
-            print("Student updated successfully.")
-        else:
-            print("Student not found.")
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)  
+        with getConnection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE students
+                    SET
+                        name = %s,
+                        email = %s,
+                        phone = %s,
+                        age = %s,
+                        course = %s,
+                        address = %s
+                    WHERE id = %s
+                """, (
+                    name,
+                    email,
+                    phone,
+                    age,
+                    course,
+                    address,
+                    studentId
+                ))
+                return cursor.rowcount > 0
+    except psycopg2.Error:
+        logger.exception("Failed to update student record")
+        raise
 
 def deleteStudentData(studentId):
     try:
-        cursor.execute(
-            "DELETE FROM students WHERE id = %s",
-            (studentId,)
-        )
-
-        connection.commit()
-
-        if cursor.rowcount > 0:
-            print("Student deleted successfully.")
-        else:
-            print("Student not found.")
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)  
+        with getConnection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "DELETE FROM students WHERE id = %s",
+                    (studentId,)
+                )
+                return cursor.rowcount > 0
+    except psycopg2.Error:
+        logger.exception("Failed to delete student record")
+        raise
 
 def checkWhetherEmailExist(email):
     try:
-        cursor.execute(
-            "SELECT * FROM users WHERE email = %s",
-            (email,)
-        )
-        if cursor.fetchone():
-                return True
-        return False
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
-        return True
+        with getConnection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT EXISTS(
+                        SELECT 1 FROM users WHERE email = %s
+                    )
+                """, (email,))
 
-def insertUser(name, email, password_hash, role="USER"):
+                return cursor.fetchone()[0]
+    except psycopg2.Error:
+        logger.exception("Failed to fetch user record")
+        raise
+
+def insertUser(name, email, password_hash):
     try:
-        query = """
-            INSERT INTO users
-                (name, email, password_hash, role)
-            VALUES
-                (%s, %s, %s, %s)
-            RETURNING id
-        """
-        cursor.execute(
-            query,
-            (name, email, password_hash, role)
-        )
-        user_id = cursor.fetchone()[0]
-        connection.commit()
-        print("User created successfully.")
-        print(f"User ID: {user_id}")
-        return user_id
-
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
-        return None
+        with getConnection() as connection:
+            with connection.cursor() as cursor:
+                query = """
+                    INSERT INTO users
+                        (name, email, password_hash, role)
+                    VALUES
+                        (%s, %s, %s, 'USER')
+                    RETURNING id
+                """
+                cursor.execute(
+                    query,
+                    (name, email, password_hash)
+                )
+                user_id = cursor.fetchone()[0]
+                return user_id
+    except psycopg2.Error:
+        logger.exception("Failed to insert user record")
+        raise
 
 def fetchUserByEmail(email):
     try:
-        cursor.execute(
-            "SELECT * FROM users WHERE email = %s",
-            (email,)
-        )
-        return cursor.fetchone()
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
-        return None
+        with getConnection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""SELECT id, name, email, password_hash, role
+                    FROM users
+                    WHERE email = %s
+                    """,(email,)
+                )
+                return cursor.fetchone()
+    except psycopg2.Error:
+        logger.exception("Failed to fetch user record")
+        raise
 
-def fetchAllUsers():
-    try:
-        cursor.execute("SELECT * FROM users")
-        return cursor.fetchall()
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
 
 def fetchAllUserDetails():
     try:
-        cursor.execute("""SELECT id, name, email, role, created_at
-            FROM users
-            ORDER BY id""")
-        return cursor.fetchall()
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
-        
-def saveAuthToken(id, token_hash, expires_at):
-    try:
-        cursor.execute("""
-            UPDATE users
-            SET
-                auth_token = %s,
-                token_expires_at = %s
-            WHERE id= %s
-        """, (token_hash, expires_at, id))
-
-        connection.commit()
-        return cursor.rowcount > 0
-
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
-        return False
-
-def fetchUserByTokenHash(token_hash):
-    try:
-        cursor.execute("""
-            SELECT id, name, email, role, token_expires_at
-            FROM users
-            WHERE auth_token = %s
-        """, (token_hash,))
-
-        return cursor.fetchone()
-
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
-        return None
+        with getConnection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""SELECT id, name, email, role, created_at
+                    FROM users
+                    ORDER BY id""")
+                return cursor.fetchall()
+    except psycopg2.Error:
+        logger.exception("Failed to fetch user records")
+        raise
 
 def updateNormalUserData(email, name, newEmail, password_hash=None):
     try:
-        if password_hash:
-            cursor.execute("""
-                UPDATE users
-                SET name = %s,
-                    email = %s,
-                    password_hash = %s
-                WHERE email = %s AND role = 'USER'
-            """, (name, newEmail, password_hash,email))
-        else:
-            cursor.execute("""
-                UPDATE users
-                SET name = %s,
-                    email = %s
-                WHERE email = %s AND role = 'USER'
-            """, (name, newEmail, email))
+        with getConnection() as connection:
+            with connection.cursor() as cursor:
 
-        connection.commit()
-        return cursor.rowcount > 0
+                if password_hash is not None:
+                    cursor.execute("""
+                        UPDATE users
+                        SET name = %s,
+                            email = %s,
+                            password_hash = %s
+                        WHERE email = %s AND role = 'USER'
+                        RETURNING id
+                    """, (name, newEmail, password_hash, email))
 
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
-        return False
+                    user = cursor.fetchone()
+
+                    if not user:
+                        return False
+
+                    user_id = user[0]
+
+                    cursor.execute("""
+                        UPDATE user_sessions
+                        SET revoked_at = CURRENT_TIMESTAMP
+                        WHERE user_id = %s
+                        AND revoked_at IS NULL
+                    """, (user_id,))
+
+                    return True
+
+                else:
+                    cursor.execute("""
+                        UPDATE users
+                        SET name = %s,
+                            email = %s
+                        WHERE email = %s AND role = 'USER'
+                    """, (name, newEmail, email))
+
+                    return cursor.rowcount > 0
+    except psycopg2.Error:
+        logger.exception("Failed to update normal user record")
+        raise
 
 def deleteNormalUserData(email):
     try:
-        cursor.execute("""
-            DELETE FROM users
-            WHERE email = %s AND role = 'USER'
-        """, (email,))
+        with getConnection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    DELETE FROM users
+                    WHERE email = %s AND role = 'USER'
+                """, (email,))
 
-        connection.commit()
-        return cursor.rowcount > 0
+                return cursor.rowcount > 0
+    except psycopg2.Error:
+        logger.exception("Failed to delete user record")
+        raise
 
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
-        return False
+def createUserSession(user_id, token_hash, expires_at):
+    with getConnection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO user_sessions
+                    (user_id, token_hash, expires_at)
+                VALUES (%s, %s, %s)
+                RETURNING id
+            """, (user_id, token_hash, expires_at))
+
+            return cursor.fetchone()[0]
+
+def revokeUserSession(token_hash):
+    with getConnection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE user_sessions
+                SET revoked_at = CURRENT_TIMESTAMP
+                WHERE token_hash = %s
+                  AND revoked_at IS NULL
+            """, (token_hash,))
+
+            return cursor.rowcount > 0
