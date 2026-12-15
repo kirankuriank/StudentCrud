@@ -1,0 +1,60 @@
+
+    
+  
+-- Student Management Application
+-- Database schema for PostgreSQL
+--
+-- Run this script while connected to the target database
+-- (for example: student_management_test).
+--
+-- This script creates:
+--   1. users
+--   2. students
+--   3. user_sessions
+--
+-- User deletion permanently removes associated sessions through ON DELETE CASCADE.
+-- Student deletion is permanent (DELETE FROM students).
+
+CREATE TABLE IF NOT EXISTS users (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    email VARCHAR(255) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    role VARCHAR(20) NOT NULL
+        CHECK (role IN ('SUPER_ADMIN', 'USER')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS students (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    email VARCHAR(255) NOT NULL UNIQUE,
+    phone VARCHAR(10) NOT NULL UNIQUE
+        CHECK (phone ~ '^[0-9]{10}$'),
+    age INTEGER NOT NULL
+        CHECK (age > 0),
+    course VARCHAR(100) NOT NULL,
+    address TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL
+        REFERENCES users(id) ON DELETE CASCADE,
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id
+    ON user_sessions(user_id);
+
+-- Optional verification:
+-- SELECT table_name
+-- FROM information_schema.tables
+-- WHERE table_schema = 'public'
+--   AND table_name IN ('users', 'students', 'user_sessions')
+-- ORDER BY table_name;
+
