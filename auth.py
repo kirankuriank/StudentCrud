@@ -6,6 +6,10 @@ from database import *
 
 def hashPassword(password):
     password_bytes = password.encode("utf-8")
+    if len(password) < 12:
+        raise ValueError("Password must contain at least 12 characters.")
+    if len(password_bytes) > 72:
+        raise ValueError("Password cannot exceed 72 UTF-8 bytes.")
     hashed = bcrypt.hashpw(password_bytes, bcrypt.gensalt())
     return hashed.decode("utf-8")
 
@@ -19,15 +23,12 @@ def verifyPassword(password, password_hash):
 def generateToken():
     # Generate a cryptographically secure random token
     token = secrets.token_urlsafe(32)
-
     # Store a hash of the token in the database
     token_hash = hashlib.sha256(
         token.encode("utf-8")
     ).hexdigest()
-
     # Token expires after 30 minutes
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
-
     return token, token_hash, expires_at
 
 #######################################
@@ -37,48 +38,41 @@ def validateToken(token):
     if not token:
         print("Token is missing.")
         return None
-
-    # Hash the token received from the application
     token_hash = hashlib.sha256(
         token.encode("utf-8")
     ).hexdigest()
-
-    # Find the user associated with this token
     user = fetchUserByTokenHash(token_hash)
-
     if not user:
         print("Invalid token.")
         return None
-
     user_id = user[0]
     name = user[1]
     email = user[2]
     role = user[3]
     expires_at = user[4]
-
-    # Check whether the token has an expiry time
-    if expires_at is None:
-        print("Token expiry is missing.")
+    revoked_at = user[5]
+    # Check whether the session was revoked
+    if revoked_at is not None:
+        print("Session has been revoked.")
         return None
-
-    # Handle both TIMESTAMP and TIMESTAMPTZ columns
+    # Check whether expiry exists
+    if expires_at is None:
+        revokeUserSession(token_hash)
+        print("Session expiry is missing.")
+        return None
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
-
-    # Check whether the token has expired
+    # Check session expiry
     if datetime.now(timezone.utc) >= expires_at:
-        print("Token has expired.")
+        revokeUserSession(token_hash)
+        print("Session has expired.")
         return None
-
-    # Return authenticated user information
     return {
         "user_id": user_id,
         "name": name,
         "email": email,
         "role": role
     }
-
-
 
 def requireRole(token, allowed_roles):
     user = validateToken(token)
@@ -93,23 +87,41 @@ def requireRole(token, allowed_roles):
 
     return user
 
-def clearAuthToken(token):
+    if not token:
+        return False
+
     token_hash = hashlib.sha256(
         token.encode("utf-8")
     ).hexdigest()
 
-    try:
-        cursor.execute("""
-            UPDATE users
-            SET auth_token = NULL,
-                token_expires_at = NULL
-            WHERE auth_token = %s
-        """, (token_hash,))
+    with getConnection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE users
+                SET auth_token = NULL,
+                    token_expires_at = NULL
+                WHERE auth_token = %s
+            """, (token_hash,))
 
-        connection.commit()
-        return cursor.rowcount > 0
+            return cursor.rowcount > 0
 
-    except psycopg2.Error as e:
-        connection.rollback()
-        print("Database error:", e)
-        return False
+
+
+def fetchUserByTokenHash(token_hash):
+    with getConnection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT
+                    u.id,
+                    u.name,
+                    u.email,
+                    u.role,
+                    s.expires_at,
+                    s.revoked_at
+                FROM user_sessions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.token_hash = %s
+            """, (token_hash,))
+
+            return cursor.fetchone()
+
